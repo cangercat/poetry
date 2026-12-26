@@ -224,6 +224,39 @@ def test_extractall_sdist_no_path_traversal(
         assert (dest / target.as_posix().lstrip("/")).exists()
 
 
+@pytest.mark.skipif(not hasattr(tarfile, "data_filter"), reason="requires tar filters")
+@pytest.mark.parametrize("traversal", [False, True])
+def test_extractall_sdist_missing_allow_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, traversal: bool
+) -> None:
+    import os
+
+    from types import SimpleNamespace
+
+    archive = tmp_path / "test.tar"
+    dest = tmp_path / "dest"
+    with tarfile.open(archive, "w") as tar:
+        tar.addfile(tarfile.TarInfo("../outside" if traversal else "file.txt"))
+
+    # Simulate a patched tarfile paired with an older frozen path module.
+    monkeypatch.setattr(os, "path", SimpleNamespace(**vars(os.path)))
+    monkeypatch.delattr(os.path, "ALLOW_MISSING", raising=False)
+
+    def broken_filter(member: tarfile.TarInfo, dest_path: str) -> tarfile.TarInfo:
+        raise AttributeError(name="ALLOW_MISSING", obj=os.path)
+
+    monkeypatch.setattr(tarfile, "data_filter", broken_filter)
+    monkeypatch.setitem(tarfile._NAMED_FILTERS, "data", broken_filter)
+
+    if traversal:
+        with pytest.raises(ValueError, match="outside"):
+            extractall(archive, dest, zip=False)
+        assert not (tmp_path / "outside").exists()
+    else:
+        extractall(archive, dest, zip=False)
+        assert (dest / "file.txt").is_file()
+
+
 def test_extractall_sdist_old_python_owner_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

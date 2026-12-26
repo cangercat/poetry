@@ -280,20 +280,34 @@ def get_highest_priority_hash_type(
     return None
 
 
+def _has_matching_tarfile(dest: Path) -> bool:
+    # After a Python security update, tarfile may expect ALLOW_MISSING
+    # while the interpreter still has an older frozen os.path. Probe before
+    # extracting anything so we never retry a partially extracted archive.
+    if not hasattr(os.path, "ALLOW_MISSING"):
+        try:
+            tarfile.data_filter(tarfile.TarInfo("."), str(dest))
+        except AttributeError as e:
+            if e.obj is os.path and e.name == "ALLOW_MISSING":
+                return False
+            raise
+    return True
+
+
 def extractall(source: Path, dest: Path, zip: bool) -> None:
     """Extract all members from either a zip or tar archive."""
     if zip:
         with zipfile.ZipFile(source) as zip_archive:
             zip_archive.extractall(dest)
     else:
-        # These versions of python shipped with a broken tarfile data_filter, per
-        # https://github.com/python/cpython/issues/107845.
+        # https://github.com/python/cpython/issues/107845
         broken_tarfile_filter = {(3, 10, 12), (3, 11, 4)}
         with tarfile.open(source) as archive:
-            if (
+            supports_filter = (
                 hasattr(tarfile, "data_filter")
                 and sys.version_info[:3] not in broken_tarfile_filter
-            ):
+            )
+            if supports_filter and _has_matching_tarfile(dest):
                 archive.extractall(dest, filter="data")
             else:
 
@@ -393,6 +407,17 @@ def extractall(source: Path, dest: Path, zip: bool) -> None:
                     return new_attrs
 
                 dest = Path(os.path.abspath(dest))
+                if supports_filter:
+                    # Use our compatibility checks as the extraction filter,
+                    # including when tarfile filters a link target recursively.
+                    def fallback_filter(
+                        member: tarfile.TarInfo, dest_path: str
+                    ) -> tarfile.TarInfo:
+                        return member.replace(**_get_filtered_attrs(member, dest_path))
+
+                    archive.extractall(str(dest), filter=fallback_filter)
+                    return
+
                 for member in archive.getmembers():
                     new_attrs = _get_filtered_attrs(member, str(dest))
                     if new_attrs:

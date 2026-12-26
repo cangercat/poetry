@@ -230,6 +230,20 @@ class Installer:
                 if not self._whitelist:
                     for pkg in locked_repository.packages:
                         self._whitelist.append(pkg.name)
+                elif (
+                    self._package.name == POETRY_SYSTEM_PROJECT_NAME
+                    and "poetry" in self._whitelist
+                ):
+                    # A reinstall can leave an older system lock file behind.
+                    # Let the solver reconsider stale pins during self update.
+                    installed = {
+                        p.name: p.version for p in self._installed_repository.packages
+                    }
+                    self._whitelist.extend(
+                        p.name
+                        for p in locked_repository.packages
+                        if p.name in installed and installed[p.name] > p.version
+                    )
 
             # Checking extras
             for extra in self._extras:

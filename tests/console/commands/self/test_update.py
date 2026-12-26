@@ -78,3 +78,28 @@ Writing lock file
 """
 
     assert tester.io.fetch_output() == expected_output
+
+
+def test_self_update_does_not_downgrade_to_stale_lock(
+    tester: CommandTester,
+    repo: DummyRepository,
+    installed: DummyRepository,
+) -> None:
+    new_version = Version.parse(__version__).next_minor().text
+    poetry = Package("poetry", new_version)
+    poetry.add_dependency(Factory.create_dependency("cachecontrol", "^0.14"))
+    cachecontrol = Package("cachecontrol", "0.14.0")
+    cachecontrol.add_dependency(Factory.create_dependency("msgpack", ">=0.5.2,<2"))
+    repo.add_package(poetry)
+    repo.add_package(cachecontrol)
+    repo.add_package(Package("msgpack", "1.0.7"))
+
+    # The system lock survives a reinstall of Poetry with newer dependencies.
+    assert tester.execute() == 0
+    assert "Installing msgpack (1.0.7)" in tester.io.fetch_output()
+    msgpack = Package("msgpack", "1.1.2")
+    repo.add_package(msgpack)
+    installed.add_package(msgpack)
+
+    assert tester.execute("--dry-run") == 0
+    assert "Downgrading msgpack" not in tester.io.fetch_output()
